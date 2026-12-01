@@ -1,10 +1,12 @@
 // ==UserScript==
 // @name         灰机 Wiki 侧边栏关闭按钮
 // @name:en      Huiji Wiki Sidebar Close Button
-// @namespace    https://huijiwiki.com/
-// @version      1.2.0
-// @description  让灰机 Wiki 在宽屏（>997px）也能用侧栏右上角的 × 关闭左侧栏，收起后正文自动铺满
-// @author       you
+// @namespace    https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed
+// @version      1.3.0
+// @description  让灰机 Wiki 在宽屏（>997px）也能用侧栏右上角的 × 关闭左侧栏，收起后正文自动铺满，并可设置默认展开/收起
+// @author       sharwong3-hub
+// @homepageURL  https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed
+// @supportURL   https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed/issues
 // @match        *://*.huijiwiki.com/*
 // @match        *://huijiwiki.com/*
 // @run-at       document-start
@@ -18,21 +20,38 @@
 
   /* ================= 配置 ================= */
 
-  var STORE_KEY = 'hj:sidebarCollapsed';   // localStorage 键（每个 wiki 域名各自记忆）
+  var STORE_KEY = 'hj:sidebarCollapsed';   // 每个 wiki 记住的手动状态
+  var DEFAULT_KEY = 'hj:sidebarDefault';   // 全局默认状态：open / closed
+  var REMEMBER_KEY = 'hj:remember';        // 是否记住手动切换
   var HTML_CLASS = 'hj-sb-collapsed';      // 加在 <html> 上，触发隐藏样式
   var DRAWER_FLAG = 'hj-sb-drawer';        // 标记「左侧栏抽屉」容器
   var BTN_ID = 'hj-sb-toggle';
   var CLOSE_CLASS = 'hj-sb-close';
+  var GEAR_CLASS = 'hj-sb-gear';
+  var SETTINGS_ID = 'hj-sb-settings';
   var DESKTOP_MIN = 998;                   // 灰机在 ≤997px 原生提供 ×；≥998px 由本脚本补上
 
   var doc = document;
   var root = doc.documentElement;
 
-  var collapsed = false;
-  try {
-    collapsed = localStorage.getItem(STORE_KEY) === '1';
-  } catch (e) {
-    collapsed = false;
+  function storeGet(key) {
+    try { return localStorage.getItem(key); } catch (e) { return null; }
+  }
+  function storeSet(key, value) {
+    try { localStorage.setItem(key, value); } catch (e) { /* 隐私模式忽略 */ }
+  }
+  function storeDel(key) {
+    try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
+  }
+
+  var defaultState = storeGet(DEFAULT_KEY) === 'closed' ? 'closed' : 'open';
+  var remember = storeGet(REMEMBER_KEY) !== '0';
+  var collapsed = resolveCollapsed();
+
+  function resolveCollapsed() {
+    var site = storeGet(STORE_KEY);
+    if (remember && site !== null) return site === '1';
+    return defaultState === 'closed';
   }
 
   function isDesktop() {
@@ -66,12 +85,11 @@
     '}',
     'html.' + HTML_CLASS + ' body { padding-left: 0 !important; }',
 
-    /* 抽屉右上角的 ×（仿手机端，仅宽屏显示） */
-    '.' + CLOSE_CLASS + ' {',
+    /* 抽屉头部两个小按钮：× 和齿轮 */
+    '.' + CLOSE_CLASS + ', .' + GEAR_CLASS + ' {',
     '  display: none;',
     '  position: absolute;',
     '  top: 8px;',
-    '  right: 8px;',
     '  width: 28px;',
     '  height: 28px;',
     '  margin: 0;',
@@ -86,15 +104,18 @@
     '  z-index: 5;',
     '  transition: background .15s ease, color .15s ease;',
     '}',
-    '.' + CLOSE_CLASS + ':hover {',
+    '.' + CLOSE_CLASS + ' { right: 8px; }',
+    '.' + GEAR_CLASS + ' { right: 42px; }',
+    '.' + CLOSE_CLASS + ':hover, .' + GEAR_CLASS + ':hover {',
     '  background: rgba(255, 255, 255, .1);',
     '  color: #fff;',
     '}',
-    '.' + CLOSE_CLASS + ':focus-visible {',
+    '.' + CLOSE_CLASS + ':focus-visible, .' + GEAR_CLASS + ':focus-visible {',
     '  outline: 2px solid #4c9ffe;',
     '  outline-offset: 1px;',
     '}',
     '.' + CLOSE_CLASS + ' svg { width: 18px; height: 18px; display: block; }',
+    '.' + GEAR_CLASS + ' svg { width: 17px; height: 17px; display: block; }',
 
     /* 收起后的展开把手（贴在屏幕左边） */
     '#' + BTN_ID + ' {',
@@ -126,20 +147,120 @@
     '#' + BTN_ID + ':focus-visible { outline: 2px solid #4c9ffe; outline-offset: 2px; opacity: 1; }',
     '#' + BTN_ID + ' svg { width: 16px; height: 16px; display: block; transform: rotate(180deg); }',
 
+    /* ===== 设置面板 ===== */
+    '#' + SETTINGS_ID + ' {',
+    '  position: fixed;',
+    '  inset: 0;',
+    '  z-index: 2147483600;',
+    '  display: none;',
+    '  align-items: center;',
+    '  justify-content: center;',
+    '  background: rgba(0, 0, 0, .55);',
+    '  direction: ltr;',
+    '  text-align: left;',
+    '}',
+    '#' + SETTINGS_ID + '.is-open { display: flex; }',
+    '#' + SETTINGS_ID + ' .hj-sb-set-box {',
+    '  width: 330px;',
+    '  max-width: calc(100vw - 32px);',
+    '  background: #1b1b21;',
+    '  color: #e9e9ee;',
+    '  border: 1px solid #34343c;',
+    '  border-radius: 12px;',
+    '  box-shadow: 0 18px 50px rgba(0, 0, 0, .55);',
+    '  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", sans-serif;',
+    '  overflow: hidden;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-head {',
+    '  display: flex;',
+    '  align-items: center;',
+    '  justify-content: space-between;',
+    '  padding: 12px 14px;',
+    '  border-bottom: 1px solid #2e2e36;',
+    '  font-weight: 600;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-x {',
+    '  width: 24px; height: 24px; padding: 0; border: 0; border-radius: 6px;',
+    '  background: transparent; color: #a8a8b3; font-size: 16px; line-height: 1; cursor: pointer;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-x:hover { background: #2c2c35; color: #fff; }',
+    '#' + SETTINGS_ID + ' .hj-sb-set-body { padding: 12px 14px 4px; }',
+    '#' + SETTINGS_ID + ' .hj-sb-set-group {',
+    '  margin: 0 0 4px;',
+    '  font-size: 12px;',
+    '  color: #8f8f9c;',
+    '  letter-spacing: .02em;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-row {',
+    '  display: flex;',
+    '  align-items: center;',
+    '  gap: 8px;',
+    '  padding: 6px 0;',
+    '  cursor: pointer;',
+    '  font-size: 14px;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-row input {',
+    '  margin: 0;',
+    '  accent-color: #4c9ffe;',
+    '  cursor: pointer;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-note {',
+    '  margin: 2px 0 10px 22px;',
+    '  font-size: 12px;',
+    '  color: #8b8b97;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-status {',
+    '  margin: 6px 0 10px;',
+    '  padding: 8px 10px;',
+    '  border-radius: 8px;',
+    '  background: #24242c;',
+    '  font-size: 12px;',
+    '  color: #b9b9c6;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-actions {',
+    '  display: flex;',
+    '  gap: 8px;',
+    '  justify-content: flex-end;',
+    '  padding: 12px 14px;',
+    '  border-top: 1px solid #2e2e36;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-actions button {',
+    '  padding: 6px 12px;',
+    '  border: 1px solid #3a3a44;',
+    '  border-radius: 7px;',
+    '  background: #26262e;',
+    '  color: #e9e9ee;',
+    '  font-size: 13px;',
+    '  cursor: pointer;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-actions button:hover { background: #32323c; }',
+    '#' + SETTINGS_ID + ' .hj-sb-set-done {',
+    '  background: #3a6df0;',
+    '  border-color: #3a6df0;',
+    '  color: #fff;',
+    '}',
+    '#' + SETTINGS_ID + ' .hj-sb-set-done:hover { background: #4b7bf5; }',
+    '#' + SETTINGS_ID + ' .hj-sb-set-foot {',
+    '  padding: 0 14px 12px;',
+    '  font-size: 11px;',
+    '  color: #74747f;',
+    '}',
+
     /* 宽屏才启用本脚本的按钮 */
     '@media (min-width: ' + DESKTOP_MIN + 'px) {',
     '  html.hj-sb-has-drawer .drawer-left-container .n-drawer-header { position: relative !important; }',
     '  html.hj-sb-has-drawer .' + CLOSE_CLASS + ' { display: flex; }',
+    '  html.hj-sb-has-drawer .' + GEAR_CLASS + ' { display: flex; }',
     '  html.' + HTML_CLASS + '.hj-sb-has-drawer #' + BTN_ID + ' { display: flex; }',
     '}',
 
     /* 窄屏保持灰机原生行为，不显示自绘按钮 */
     '@media (max-width: ' + (DESKTOP_MIN - 1) + 'px) {',
-    '  .' + CLOSE_CLASS + ', #' + BTN_ID + ' { display: none !important; }',
+    '  .' + CLOSE_CLASS + ', .' + GEAR_CLASS + ', #' + BTN_ID + ' { display: none !important; }',
     '}',
 
     '@media (prefers-reduced-motion: reduce) {',
-    '  .' + CLOSE_CLASS + ', #' + BTN_ID + ' { transition: none !important; }',
+    '  .' + CLOSE_CLASS + ', .' + GEAR_CLASS + ', #' + BTN_ID + ' { transition: none !important; }',
     '}'
   ].join('\n');
 
@@ -170,10 +291,14 @@
 
   function setCollapsed(value) {
     collapsed = !!value;
-    try {
-      localStorage.setItem(STORE_KEY, collapsed ? '1' : '0');
-    } catch (e) { /* 隐私模式忽略 */ }
+    if (remember) storeSet(STORE_KEY, collapsed ? '1' : '0');
     sync();
+  }
+
+  function recomputeCollapsed() {
+    collapsed = resolveCollapsed();
+    sync();
+    renderSettings();
   }
 
   /* ================= 抽屉标记 / 结构补齐 ================= */
@@ -190,10 +315,14 @@
     if (r) r.classList.toggle('hj-sb-has-drawer', panels.length > 0 || isOn());
   }
 
+  function drawerHeader() {
+    return doc.querySelector('.drawer-left-container .n-drawer-header');
+  }
+
   // 宽屏下灰机不渲染 .n-drawer-header 里的关闭按钮（DOM 里只有注释占位），
   // 这里补一个同样外观的 ×，点击效果与手机端一致：收起侧栏。
   function ensureCloseButton() {
-    var header = doc.querySelector('.drawer-left-container .n-drawer-header');
+    var header = drawerHeader();
     if (!header || header.querySelector('.' + CLOSE_CLASS)) return;
 
     var btn = doc.createElement('button');
@@ -214,6 +343,137 @@
     });
 
     header.appendChild(btn);
+  }
+
+  // 齿轮：打开默认状态设置
+  function ensureGearButton() {
+    var header = drawerHeader();
+    if (!header || header.querySelector('.' + GEAR_CLASS)) return;
+
+    var btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = GEAR_CLASS;
+    btn.title = '侧边栏设置';
+    btn.setAttribute('aria-label', '侧边栏设置');
+    btn.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false" fill="none" ' +
+      'stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">' +
+      '<circle cx="12" cy="12" r="3"/>' +
+      '<path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1 1.55V21a2 2 0 1 1-4 0v-.09a1.7 1.7 0 0 0-1.1-1.55 1.7 1.7 0 0 0-1.87.34l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.55-1H3a2 2 0 1 1 0-4h.09A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.34-1.87l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-1.55V3a2 2 0 1 1 4 0v.09a1.7 1.7 0 0 0 1 1.55 1.7 1.7 0 0 0 1.87-.34l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.7 1.7 0 0 0 19.4 9c.2.6.77 1 1.55 1H21a2 2 0 1 1 0 4h-.09a1.7 1.7 0 0 0-1.51 1z"/>' +
+      '</svg>';
+
+    btn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openSettings();
+    });
+
+    header.appendChild(btn);
+  }
+
+  /* ================= 设置面板 ================= */
+
+  function ensureSettings() {
+    var panel = doc.getElementById(SETTINGS_ID);
+    if (panel) return panel;
+    if (!doc.body) return null;
+
+    panel = doc.createElement('div');
+    panel.id = SETTINGS_ID;
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+    panel.setAttribute('aria-label', '灰机侧边栏设置');
+    panel.innerHTML =
+      '<div class="hj-sb-set-box" role="document">' +
+      '  <div class="hj-sb-set-head">' +
+      '    <span>灰机侧边栏设置</span>' +
+      '    <button type="button" class="hj-sb-set-x" aria-label="关闭">✕</button>' +
+      '  </div>' +
+      '  <div class="hj-sb-set-body">' +
+      '    <div class="hj-sb-set-group">默认状态</div>' +
+      '    <label class="hj-sb-set-row"><input type="radio" name="hj-def" value="open"><span>默认展开侧边栏</span></label>' +
+      '    <label class="hj-sb-set-row"><input type="radio" name="hj-def" value="closed"><span>默认收起侧边栏</span></label>' +
+      '    <div class="hj-sb-set-note">首次访问、或关闭「记住选择」后，按这里的默认值显示。</div>' +
+      '    <label class="hj-sb-set-row"><input type="checkbox" class="hj-remember"><span>记住我手动切换的选择</span></label>' +
+      '    <div class="hj-sb-set-note">勾选后，每个 wiki 记住你上次点 × 或把手的状态。</div>' +
+      '    <div class="hj-sb-set-status"></div>' +
+      '  </div>' +
+      '  <div class="hj-sb-set-actions">' +
+      '    <button type="button" class="hj-sb-set-clear">清除本站记忆</button>' +
+      '    <button type="button" class="hj-sb-set-done">完成</button>' +
+      '  </div>' +
+      '  <div class="hj-sb-set-foot">提示：右键左侧把手，或按 Alt + , 也能打开此面板。</div>' +
+      '</div>';
+
+    doc.body.appendChild(panel);
+
+    panel.addEventListener('click', function (e) {
+      if (e.target === panel) closeSettings();
+    });
+    panel.querySelector('.hj-sb-set-x').addEventListener('click', closeSettings);
+    panel.querySelector('.hj-sb-set-done').addEventListener('click', closeSettings);
+
+    panel.querySelector('.hj-sb-set-clear').addEventListener('click', function () {
+      storeDel(STORE_KEY);
+      recomputeCollapsed();
+    });
+
+    var radios = panel.querySelectorAll('input[name="hj-def"]');
+    for (var i = 0; i < radios.length; i++) {
+      radios[i].addEventListener('change', function (e) {
+        if (!e.target.checked) return;
+        defaultState = e.target.value === 'closed' ? 'closed' : 'open';
+        storeSet(DEFAULT_KEY, defaultState);
+        recomputeCollapsed();
+      });
+    }
+
+    panel.querySelector('.hj-remember').addEventListener('change', function (e) {
+      remember = !!e.target.checked;
+      storeSet(REMEMBER_KEY, remember ? '1' : '0');
+      if (!remember) storeDel(STORE_KEY);
+      recomputeCollapsed();
+    });
+
+    return panel;
+  }
+
+  function renderSettings() {
+    var panel = doc.getElementById(SETTINGS_ID);
+    if (!panel) return;
+
+    panel.querySelectorAll('input[name="hj-def"]').forEach(function (radio) {
+      radio.checked = radio.value === defaultState;
+    });
+    panel.querySelector('.hj-remember').checked = remember;
+
+    var site = storeGet(STORE_KEY);
+    var text;
+    if (remember && site !== null) {
+      text = '本站已记住你的选择：' + (site === '1' ? '收起' : '展开') + '。改默认值不会影响已记住的站点，可点「清除本站记忆」。';
+    } else {
+      text = '本站当前跟随默认状态：' + (defaultState === 'closed' ? '收起' : '展开') + '。';
+    }
+    panel.querySelector('.hj-sb-set-status').textContent = text;
+  }
+
+  function openSettings() {
+    var panel = ensureSettings();
+    if (!panel) return;
+    renderSettings();
+    panel.classList.add('is-open');
+    var done = panel.querySelector('.hj-sb-set-done');
+    if (done) done.focus();
+  }
+
+  function closeSettings() {
+    var panel = doc.getElementById(SETTINGS_ID);
+    if (panel) panel.classList.remove('is-open');
+  }
+
+  function settingsOpen() {
+    var panel = doc.getElementById(SETTINGS_ID);
+    return !!(panel && panel.classList.contains('is-open'));
   }
 
   /* ================= 展开把手 ================= */
@@ -239,13 +499,32 @@
       setCollapsed(false);
     });
 
+    // 侧栏收起时，齿轮在抽屉里看不到：右键把手打开设置
+    btn.addEventListener('contextmenu', function (e) {
+      e.preventDefault();
+      openSettings();
+    });
+
     doc.body.appendChild(btn);
   }
 
   /* ================= 事件 ================= */
 
   function onKeyDown(e) {
+    if (settingsOpen() && e.key === 'Escape') {
+      closeSettings();
+      return;
+    }
+
     if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+
+    // Alt + , 打开设置
+    if (e.key === ',' || e.code === 'Comma') {
+      e.preventDefault();
+      openSettings();
+      return;
+    }
+
     if (e.key !== 'b' && e.key !== 'B') return;
 
     var t = e.target;
@@ -273,6 +552,7 @@
   function refresh() {
     ensureHandle();
     ensureCloseButton();
+    ensureGearButton();
     markDrawers();
     sync();
   }
