@@ -2,8 +2,9 @@
 // @name         灰机 Wiki 侧边栏关闭按钮
 // @name:en      Huiji Wiki Sidebar Close Button
 // @namespace    https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed
-// @version      1.3.0
+// @version      1.3.1
 // @description  让灰机 Wiki 在宽屏（>997px）也能用侧栏右上角的 × 关闭左侧栏，收起后正文自动铺满，并可设置默认展开/收起
+// @description:en  Add a close (×) button to the Huiji Wiki left sidebar on wide screens (≥998px); the article then reflows to full width, and you can choose whether the sidebar is open or closed by default.
 // @author       sharwong3-hub
 // @homepageURL  https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed
 // @supportURL   https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed/issues
@@ -535,11 +536,14 @@
     setCollapsed(!collapsed);
   }
 
-  // 点顶栏自带的「站点面板 / 编辑面板」切换时，若侧栏是收起的则自动展开，避免「点了没反应」
+  // 侧栏收起时点顶栏自带的「站点面板 / 编辑面板」切换键：
+  // 只把侧栏原样打开，不触发它原本的「切换面板」动作（否则会被顺手切到编辑面板）
   function onDocClick(e) {
-    if (!collapsed) return;
+    if (!isOn()) return;
     var t = e.target;
     if (t && t.closest && t.closest('.skin-panel-switch')) {
+      e.preventDefault();
+      e.stopPropagation();
       setCollapsed(false);
     }
   }
