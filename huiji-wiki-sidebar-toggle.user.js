@@ -2,16 +2,17 @@
 // @name         灰机 Wiki 侧边栏关闭按钮
 // @name:en      Huiji Wiki Sidebar Close Button
 // @namespace    https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed
-// @version      1.3.1
-// @description  让灰机 Wiki 在宽屏（>997px）也能用侧栏右上角的 × 关闭左侧栏，收起后正文自动铺满，并可设置默认展开/收起
-// @description:en  Add a close (×) button to the Huiji Wiki left sidebar on wide screens (≥998px); the article then reflows to full width, and you can choose whether the sidebar is open or closed by default.
+// @version      1.4.0
+// @description  让灰机 Wiki 在宽屏（>997px）也能用侧栏右上角的 × 关闭左侧栏，收起后正文自动铺满；可设置默认展开/收起，设置全站共享
+// @description:en  Add a close (×) button to the Huiji Wiki left sidebar on wide screens (≥998px); the article then reflows to full width. Sidebar default state is configurable and shared across all Huiji wikis.
 // @author       sharwong3-hub
 // @homepageURL  https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed
 // @supportURL   https://github.com/sharwong3-hub/huiji-sidebar-can-be-closed/issues
 // @match        *://*.huijiwiki.com/*
 // @match        *://huijiwiki.com/*
 // @run-at       document-start
-// @grant        none
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @noframes
 // @license      MIT
 // ==/UserScript==
@@ -21,9 +22,10 @@
 
   /* ================= 配置 ================= */
 
-  var STORE_KEY = 'hj:sidebarCollapsed';   // 每个 wiki 记住的手动状态
-  var DEFAULT_KEY = 'hj:sidebarDefault';   // 全局默认状态：open / closed
-  var REMEMBER_KEY = 'hj:remember';        // 是否记住手动切换
+  // 1.4.0 起所有设置都走 GM 存储，所有 *.huijiwiki.com 子站共用同一份
+  var SHARED_DEFAULT = 'default';     // open / closed
+  var SHARED_REMEMBER = 'remember';   // 1 / 0
+  var SHARED_COLLAPSED = 'collapsed'; // 1 / 0 / 空
   var HTML_CLASS = 'hj-sb-collapsed';      // 加在 <html> 上，触发隐藏样式
   var DRAWER_FLAG = 'hj-sb-drawer';        // 标记「左侧栏抽屉」容器
   var BTN_ID = 'hj-sb-toggle';
@@ -35,6 +37,9 @@
   var doc = document;
   var root = doc.documentElement;
 
+  var HAS_GM = (typeof GM_getValue === 'function') && (typeof GM_setValue === 'function');
+  var NS = 'hj-shared:';
+
   function storeGet(key) {
     try { return localStorage.getItem(key); } catch (e) { return null; }
   }
@@ -45,13 +50,57 @@
     try { localStorage.removeItem(key); } catch (e) { /* ignore */ }
   }
 
-  var defaultState = storeGet(DEFAULT_KEY) === 'closed' ? 'closed' : 'open';
-  var remember = storeGet(REMEMBER_KEY) !== '0';
+  // GM 存储按脚本共享，不受域名限制；没有 GM API 时退回 localStorage（此时只能按域名生效）
+  function sharedGet(name, fallback) {
+    var key = NS + name;
+    try {
+      if (HAS_GM) {
+        var v = GM_getValue(key);
+        return (v === undefined || v === null) ? fallback : v;
+      }
+    } catch (e) { /* ignore */ }
+    var s = storeGet(key);
+    return s === null ? fallback : s;
+  }
+  function sharedSet(name, value) {
+    var key = NS + name;
+    try {
+      if (HAS_GM) { GM_setValue(key, value); return; }
+    } catch (e) { /* ignore */ }
+    storeSet(key, value);
+  }
+  function sharedDel(name) {
+    var key = NS + name;
+    try {
+      if (HAS_GM) { GM_setValue(key, ''); return; } // GM 没有删除 API，置空视为未设置
+    } catch (e) { /* ignore */ }
+    storeDel(key);
+  }
+
+  // 旧版 1.3.x 的设置存在各域名的 localStorage 里，首次运行时迁移到全站共享存储
+  function migrateLegacy() {
+    if (sharedGet(SHARED_DEFAULT, null) === null) {
+      var d = storeGet('hj:sidebarDefault');
+      sharedSet(SHARED_DEFAULT, d === 'closed' ? 'closed' : 'open');
+    }
+    if (sharedGet(SHARED_REMEMBER, null) === null) {
+      sharedSet(SHARED_REMEMBER, storeGet('hj:remember') === '0' ? '0' : '1');
+    }
+    if (sharedGet(SHARED_COLLAPSED, null) === null) {
+      var c = storeGet('hj:sidebarCollapsed');
+      sharedSet(SHARED_COLLAPSED, (c === '0' || c === '1') ? c : '');
+    }
+  }
+
+  migrateLegacy();
+
+  var defaultState = sharedGet(SHARED_DEFAULT, 'open') === 'closed' ? 'closed' : 'open';
+  var remember = sharedGet(SHARED_REMEMBER, '1') !== '0';
   var collapsed = resolveCollapsed();
 
   function resolveCollapsed() {
-    var site = storeGet(STORE_KEY);
-    if (remember && site !== null) return site === '1';
+    var saved = sharedGet(SHARED_COLLAPSED, '');
+    if (remember && (saved === '0' || saved === '1')) return saved === '1';
     return defaultState === 'closed';
   }
 
@@ -292,7 +341,7 @@
 
   function setCollapsed(value) {
     collapsed = !!value;
-    if (remember) storeSet(STORE_KEY, collapsed ? '1' : '0');
+    if (remember) sharedSet(SHARED_COLLAPSED, collapsed ? '1' : '0');
     sync();
   }
 
@@ -391,16 +440,16 @@
       '    <button type="button" class="hj-sb-set-x" aria-label="关闭">✕</button>' +
       '  </div>' +
       '  <div class="hj-sb-set-body">' +
-      '    <div class="hj-sb-set-group">默认状态</div>' +
+      '    <div class="hj-sb-set-group">默认状态（全站共享）</div>' +
       '    <label class="hj-sb-set-row"><input type="radio" name="hj-def" value="open"><span>默认展开侧边栏</span></label>' +
       '    <label class="hj-sb-set-row"><input type="radio" name="hj-def" value="closed"><span>默认收起侧边栏</span></label>' +
-      '    <div class="hj-sb-set-note">首次访问、或关闭「记住选择」后，按这里的默认值显示。</div>' +
+      '    <div class="hj-sb-set-note">所有灰机 wiki 共用这份设置；首次访问、或关闭「记住选择」时按它显示。</div>' +
       '    <label class="hj-sb-set-row"><input type="checkbox" class="hj-remember"><span>记住我手动切换的选择</span></label>' +
-      '    <div class="hj-sb-set-note">勾选后，每个 wiki 记住你上次点 × 或把手的状态。</div>' +
+      '    <div class="hj-sb-set-note">勾选后，全站记住你上次点 × 或把手的状态。</div>' +
       '    <div class="hj-sb-set-status"></div>' +
       '  </div>' +
       '  <div class="hj-sb-set-actions">' +
-      '    <button type="button" class="hj-sb-set-clear">清除本站记忆</button>' +
+      '    <button type="button" class="hj-sb-set-clear">清除记忆</button>' +
       '    <button type="button" class="hj-sb-set-done">完成</button>' +
       '  </div>' +
       '  <div class="hj-sb-set-foot">提示：右键左侧把手，或按 Alt + , 也能打开此面板。</div>' +
@@ -415,7 +464,7 @@
     panel.querySelector('.hj-sb-set-done').addEventListener('click', closeSettings);
 
     panel.querySelector('.hj-sb-set-clear').addEventListener('click', function () {
-      storeDel(STORE_KEY);
+      sharedDel(SHARED_COLLAPSED);
       recomputeCollapsed();
     });
 
@@ -424,15 +473,15 @@
       radios[i].addEventListener('change', function (e) {
         if (!e.target.checked) return;
         defaultState = e.target.value === 'closed' ? 'closed' : 'open';
-        storeSet(DEFAULT_KEY, defaultState);
+        sharedSet(SHARED_DEFAULT, defaultState);
         recomputeCollapsed();
       });
     }
 
     panel.querySelector('.hj-remember').addEventListener('change', function (e) {
       remember = !!e.target.checked;
-      storeSet(REMEMBER_KEY, remember ? '1' : '0');
-      if (!remember) storeDel(STORE_KEY);
+      sharedSet(SHARED_REMEMBER, remember ? '1' : '0');
+      if (!remember) sharedDel(SHARED_COLLAPSED);
       recomputeCollapsed();
     });
 
@@ -448,12 +497,12 @@
     });
     panel.querySelector('.hj-remember').checked = remember;
 
-    var site = storeGet(STORE_KEY);
+    var saved = sharedGet(SHARED_COLLAPSED, '');
     var text;
-    if (remember && site !== null) {
-      text = '本站已记住你的选择：' + (site === '1' ? '收起' : '展开') + '。改默认值不会影响已记住的站点，可点「清除本站记忆」。';
+    if (remember && (saved === '0' || saved === '1')) {
+      text = '已记住你的选择：' + (saved === '1' ? '收起' : '展开') + '（全站共享）。点「清除记忆」可重新跟随默认状态。';
     } else {
-      text = '本站当前跟随默认状态：' + (defaultState === 'closed' ? '收起' : '展开') + '。';
+      text = '当前跟随默认状态：' + (defaultState === 'closed' ? '收起' : '展开') + '（全站共享）。';
     }
     panel.querySelector('.hj-sb-set-status').textContent = text;
   }
